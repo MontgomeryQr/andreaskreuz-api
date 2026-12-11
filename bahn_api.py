@@ -22,9 +22,17 @@ def parse_iso(ts_str):
     if not ts_str:
         return None
     ts_str = ts_str.strip().replace("Z", "+00:00")
-    # Wandelt +0100 in +01:00 um (verhindert ValueError unter macOS Python 3.9)
+    # Wandelt +0100 in +01:00 um (verhindert ValueError bei Schweizer Fahrplandaten)
     ts_str = re.sub(r'([+-]\d{2})(\d{2})$', r'\1:\2', ts_str)
     return datetime.fromisoformat(ts_str)
+
+def format_time_diff(total_seconds):
+    sec_rounded = int(round(abs(total_seconds)))
+    mins, secs = divmod(sec_rounded, 60)
+    prefix = "in" if total_seconds >= 0 else "vor"
+    if mins > 0:
+        return f"{prefix} {mins} Min. {secs:02d} Sek."
+    return f"{prefix} {secs} Sek."
 
 def fetch_db_rest(stop_id):
     url = f"https://v6.db.transport.rest/stops/{stop_id}/departures?duration=15&results=12"
@@ -88,12 +96,15 @@ def evaluate_crossing():
         source_used = src1
         for d in deps_ph:
             if any(t in d["direction"] for t in SOUTH_TARGETS):
-                mins = (d["when"] - now).total_seconds() / 60.0
+                diff_sec = (d["when"] - now).total_seconds()
+                mins = diff_sec / 60.0
+                time_text = format_time_diff(diff_sec)
+
                 if -1.0 <= mins <= 1.5:
                     result = {
                         "status": 2,
                         "label": "WARTEN",
-                        "reason": f"{d['line']} ab Petershausen ({mins:+.1f} Min.)",
+                        "reason": f"{d['line']} ab Petershausen ({time_text})",
                         "source": source_used
                     }
                     _cached_result = result
@@ -101,18 +112,21 @@ def evaluate_crossing():
                     return result
                 elif 1.5 < mins <= 4.5 and best_status < 1:
                     best_status = 1
-                    reason = f"{d['line']} ab Petershausen in {mins:.1f} Min."
+                    reason = f"{d['line']} ab Petershausen {time_text}"
 
         # 2. Konstanz Hbf (8003400) -> Zuege Richtung Norden (Petershausen/Singen)
         deps_kn, _ = get_departures("8003400", "Konstanz")
         for d in deps_kn:
             if any(t in d["direction"] for t in NORTH_TARGETS):
-                mins = (d["when"] - now).total_seconds() / 60.0
+                diff_sec = (d["when"] - now).total_seconds()
+                mins = diff_sec / 60.0
+                time_text = format_time_diff(diff_sec)
+
                 if -2.5 <= mins <= 0.5:
                     result = {
                         "status": 2,
                         "label": "WARTEN",
-                        "reason": f"{d['line']} ab Konstanz ({mins:+.1f} Min.)",
+                        "reason": f"{d['line']} ab Konstanz ({time_text})",
                         "source": source_used
                     }
                     _cached_result = result
@@ -120,7 +134,7 @@ def evaluate_crossing():
                     return result
                 elif 0.5 < mins <= 3.5 and best_status < 1:
                     best_status = 1
-                    reason = f"{d['line']} ab Konstanz in {mins:.1f} Min."
+                    reason = f"{d['line']} ab Konstanz {time_text}"
 
     except Exception as e:
         return {
@@ -151,7 +165,7 @@ def simulate(mode):
         simulated_status = int(mode)
     else:
         simulated_status = None
-        _cached_at = 0.0 # Cache beim Wechsel auf Live sofort erneuern
+        _cached_at = 0.0
     return jsonify(evaluate_crossing())
 
 @app.route("/")
